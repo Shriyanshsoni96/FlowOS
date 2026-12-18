@@ -10,7 +10,7 @@ import { authorizePlan, startExecution, executeInBackground, monitorBlockers } f
 import { generateBriefing, aiHealth, newAiMeta } from '../ai/gemini.js';
 import { listMcpTools, mcpHealth } from '../mcp/client.js';
 import { dbHealth } from '../db.js';
-import { env, geminiModelSource, sanitize } from '../config.js';
+import { env, geminiModelSource, sanitize, simulationControlsEnabled } from '../config.js';
 import { READ_TOOLS, WRITE_TOOLS, VERIFY_TOOLS } from '../mcp/toolPolicy.js';
 
 export const api = Router();
@@ -84,6 +84,7 @@ api.get('/integrations', h(async (_req, res) => {
   };
   const label: Record<string, string> = { erp: 'ERP', lms: 'LMS', helpdesk: 'IT Helpdesk', tasks: 'Task Management' };
   res.json({
+    simulationControls: simulationControlsEnabled,
     systems: ['erp', 'lms', 'helpdesk', 'tasks'].map((s) => {
       const st: any = states.find((x) => x.system === s) ?? {};
       return { id: s, name: label[s], mode: 'simulated', backing: 'MongoDB Atlas (persistent)', healthy: !st.simulateOutage && dbHealth.connected, simulateOutage: !!st.simulateOutage, lastSuccessAt: st.lastSuccessAt ?? null, lastErrorAt: st.lastErrorAt ?? null, lastError: st.lastError ?? null, requestCount: st.requestCount ?? 0, capabilities: cap[s] };
@@ -95,6 +96,7 @@ api.get('/integrations', h(async (_req, res) => {
 }));
 
 /** Explicitly labeled simulation controls (fault injection / external actor), for demo and testing. */
+api.use('/simulation', (_req, _res, next) => next(simulationControlsEnabled ? undefined : new AppError('NOT_FOUND', 'Simulation controls are disabled in this environment', 404)));
 api.post('/simulation/outage', h(async (req, res) => {
   const body = z.object({ system: z.enum(['erp', 'lms', 'helpdesk', 'tasks']), enabled: z.boolean() }).parse(req.body);
   await IntegrationState.updateOne({ system: body.system }, { $set: { simulateOutage: body.enabled } }, { upsert: true });

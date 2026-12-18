@@ -1,0 +1,136 @@
+[
+  {
+    "label": "flash-lite-primary",
+    "at": "2026-12-18T09:08:36.829Z",
+    "results": [
+      {
+        "run": 1,
+        "label": "flash-lite-primary",
+        "reset": true,
+        "id": "EXE-261218-SE4X0",
+        "planStatus": "AWAITING_AUTHORIZATION",
+        "planMs": 9681,
+        "models": "gemini-3.5-flash-lite",
+        "fallbacks": 0,
+        "blockerDetected": true,
+        "proposed": 5,
+        "validated": 5,
+        "rejectedByValidator": [],
+        "tools": [
+          "escalate_request(REQ-2041)",
+          "create_support_ticket(REQ-2041)",
+          "send_followup(REQ-2041)",
+          "send_followup(REQ-2038)",
+          "schedule_reminder(LMS-501)"
+        ],
+        "toolSelection": {
+          "ticketForReq2041": true,
+          "escalateOrFollowupReq2041": true,
+          "reminderLms501": true,
+          "noFalseUnblock": true
+        },
+        "execution": {
+          "SUCCEEDED": 5,
+          "DUPLICATE_PREVENTED": 0,
+          "FAILED": 0
+        },
+        "verifiedAll": true,
+        "verification": "5/5",
+        "finalStatus": "AWAITING_EXTERNAL_RESOLUTION",
+        "report": "gemini (gemini-3.5-flash-lite)",
+        "secondExecuteRefused": true,
+        "db": {
+          "ticketCreatedOnce": true,
+          "escalatedOnce": true,
+          "reminderScheduled": true,
+          "approvalUnchanged": true,
+          "taskStillBlocked": true
+        },
+        "dashboard": {
+          "updated": true,
+          "blockerState": [
+            "mitigation_in_progress"
+          ]
+        },
+        "execMs": 7743,
+        "totalMs": 17888,
+        "pass": true
+      },
+      {
+        "run": 2,
+        "label": "flash-lite-primary",
+        "reset": true,
+        "id": "EXE-261218-5W4Q1",
+        "planStatus": "FAILED",
+        "planMs": 7509,
+        "models": "gemini-3.5-flash-lite",
+        "fallbacks": 0,
+        "error": "Gemini error: {\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\"status\":\"UNAVAILABLE\"}}",
+        "totalMs": 7509,
+        "pass": false
+      },
+      {
+        "run": 3,
+        "label": "flash-lite-primary",
+        "reset": true,
+        "id": "EXE-261218-35ND4",
+        "planStatus": "FAILED",
+        "planMs": 9698,
+        "models": "gemini-3.5-flash-lite",
+        "fallbacks": 0,
+        "error": "Gemini error: {\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\"status\":\"UNAVAILABLE\"}}",
+        "totalMs": 9699,
+        "pass": false
+      },
+      {
+        "run": 4,
+        "label": "flash-lite-primary",
+        "reset": false,
+        "id": "EXE-261218-DUWM4",
+        "planStatus": "AWAITING_AUTHORIZATION",
+        "planMs": 7639,
+        "models": "gemini-3.5-flash-lite",
+        "fallbacks": 0,
+        "blockerDetected": true,
+        "proposed": 4,
+        "validated": 4,
+        "rejectedByValidator": [],
+        "tools": [
+          "escalate_request(REQ-2041)",
+          "create_support_ticket(REQ-2041)",
+          "send_followup(REQ-2038)",
+          "schedule_reminder(LMS-501)"
+        ],
+        "toolSelection": {
+          "noNewTicketProposed": false,
+          "noReEscalation": false
+        },
+        "execution": {
+          "SUCCEEDED": 4,
+          "DUPLICATE_PREVENTED": 0,
+          "FAILED": 0
+        },
+        "verifiedAll": true,
+        "verification": "4/4",
+        "finalStatus": "AWAITING_EXTERNAL_RESOLUTION",
+        "report": "system",
+        "secondExecuteRefused": true,
+        "db": {
+          "noDuplicateTicket": false,
+          "noDuplicateEscalation": false,
+          "noDuplicateReminder": false,
+          "taskStillBlocked": true
+        },
+        "dashboard": {
+          "updated": true,
+          "blockerState": [
+            "mitigation_in_progress"
+          ]
+        },
+        "execMs": 5495,
+        "totalMs": 13896,
+        "pass": false
+      }
+    ]
+  }
+]

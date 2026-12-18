@@ -11,7 +11,7 @@ const TRANSITIONS: Record<PlanState, PlanState[]> = {
   PARTIALLY_COMPLETED: ['AWAITING_EXTERNAL_RESOLUTION'],
   FAILED: [],
   VERIFIED: [],
-  AWAITING_EXTERNAL_RESOLUTION: ['VERIFIED'],
+  AWAITING_EXTERNAL_RESOLUTION: ['VERIFIED', 'PARTIALLY_COMPLETED'],
 };
 
 export function canTransition(from: PlanState, to: PlanState) { return TRANSITIONS[from]?.includes(to) ?? false; }

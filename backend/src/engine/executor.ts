@@ -21,6 +21,13 @@ export async function authorizePlan(executionId: string, userId: string, decisio
   if (missing.length) throw new AppError('VALIDATION', `A decision is required for every action (missing: ${missing.map((a: any) => a.actionId).join(', ')})`, 400);
   const actions = plan.actions.map((a: any) => ({ ...a, authorizationStatus: byId.get(a.actionId) }));
   const approved = actions.filter((a: any) => a.authorizationStatus === 'APPROVED').length;
+  // Transition first (compare-and-set): a concurrent duplicate authorization fails here with 409
+  // before anything is written to the audit log.
+  const res = approved === 0
+    ? await transition(executionId, 'AWAITING_AUTHORIZATION', 'REJECTED', 'Employee rejected all actions', {
+      actions: actions.map((a: any) => ({ ...a, executionStatus: 'SKIPPED', verificationStatus: 'NOT_APPLICABLE' })), authorizedAt: new Date(), completedAt: new Date(),
+    })
+    : await transition(executionId, 'AWAITING_AUTHORIZATION', 'AUTHORIZED', `${approved}/${actions.length} action(s) approved`, { actions, authorizedAt: new Date() });
   for (const a of actions) {
     await logEvent(executionId, {
       stage: 'authorize', eventType: a.authorizationStatus === 'APPROVED' ? 'action_approved' : 'action_rejected',
@@ -28,15 +35,23 @@ export async function authorizePlan(executionId: string, userId: string, decisio
       message: `${a.actionId} ${a.toolName} ${a.authorizationStatus === 'APPROVED' ? 'approved' : 'rejected'} by employee`,
     });
   }
-  if (approved === 0) {
-    const res = await transition(executionId, 'AWAITING_AUTHORIZATION', 'REJECTED', 'Employee rejected all actions', {
-      actions: actions.map((a: any) => ({ ...a, executionStatus: 'SKIPPED', verificationStatus: 'NOT_APPLICABLE' })), authorizedAt: new Date(), completedAt: new Date(),
-    });
-    await logEvent(executionId, { stage: 'authorize', eventType: 'plan_rejected', status: 'warning', message: 'All actions rejected — nothing will be executed' });
-    return res;
-  }
-  return transition(executionId, 'AWAITING_AUTHORIZATION', 'AUTHORIZED', `${approved}/${actions.length} action(s) approved`, { actions, authorizedAt: new Date() });
+  if (approved === 0) await logEvent(executionId, { stage: 'authorize', eventType: 'plan_rejected', status: 'warning', message: 'All actions rejected — nothing will be executed' });
+  return res;
 }
+
+/** On startup, close plans orphaned by a server restart so they never block new commands. */
+export async function recoverInterruptedExecutions() {
+  const orphans = await ExecutionPlan.find({ status: { $in: ['DRAFT', 'EXECUTING'] } }).select('id status').lean();
+  for (const p of orphans) {
+    try {
+      await transition(p.id, p.status as any, 'FAILED', 'Interrupted by server restart', { error: 'Interrupted by server restart before completion', completedAt: new Date() });
+      await logEvent(p.id, { stage: p.status === 'DRAFT' ? 'plan' : 'execute', eventType: 'interrupted', status: 'error', message: 'Interrupted by a server restart; marked FAILED. Re-run the command — completed writes are protected by idempotency keys.' });
+    } catch { /* state changed concurrently */ }
+  }
+  return orphans.length;
+}
+
+const STALE_LOCK_MS = 2 * 60_000;
 
 async function setAction(executionId: string, actionId: string, patch: Record<string, unknown>) {
   const set: Record<string, unknown> = {};
@@ -74,10 +89,12 @@ export async function runExecution(executionId: string, userId: string) {
     } catch (e: any) {
       if (e?.code !== 11000) throw e;
       prior = await IdempotencyRecord.findOne({ key: action.idempotencyKey }).lean();
-      if (prior?.status === 'failed') {
-        // Safe retry: the earlier attempt wrote nothing.
-        await IdempotencyRecord.updateOne({ key: action.idempotencyKey }, { $set: { executionId, actionId: action.actionId, status: 'in_progress', updatedAt: new Date() } });
-        prior = null;
+      const staleLock = prior?.status === 'in_progress' && Date.now() - new Date(prior.updatedAt ?? prior.createdAt ?? 0).getTime() > STALE_LOCK_MS;
+      if (prior?.status === 'failed' || staleLock) {
+        // Safe retry: a failed attempt wrote nothing; a stale lock comes from an interrupted run, and every
+        // adapter also dedupes on the idempotency key, so re-invoking cannot create a second record.
+        const took = await IdempotencyRecord.updateOne({ key: action.idempotencyKey, status: prior!.status, updatedAt: prior!.updatedAt }, { $set: { executionId, actionId: action.actionId, status: 'in_progress', updatedAt: new Date() } });
+        if (took.modifiedCount === 1) prior = null;
       }
     }
 
@@ -204,8 +221,11 @@ export async function monitorBlockers(userId: string) {
   const closed: string[] = [];
   for (const p of waiting) {
     if ((p.unresolvedDependencies ?? []).every((u: any) => !activeKeys.has(u.key))) {
-      await transition(p.id, 'AWAITING_EXTERNAL_RESOLUTION', 'VERIFIED', 'Monitoring confirmed all dependencies are now satisfied');
-      await logEvent(p.id, { stage: 'monitor', eventType: 'dependency_resolved', status: 'success', message: 'Monitoring confirmed the blocking dependency is satisfied; execution verified' });
+      // Dependency resolution must not hide failed actions: such executions close as PARTIALLY_COMPLETED.
+      const hadFailures = p.actions.some((a: any) => a.executionStatus === 'FAILED' || a.verificationStatus === 'FAILED');
+      const to = hadFailures ? 'PARTIALLY_COMPLETED' : 'VERIFIED';
+      await transition(p.id, 'AWAITING_EXTERNAL_RESOLUTION', to, `Monitoring confirmed all dependencies are now satisfied${hadFailures ? ' (some actions had failed)' : ''}`);
+      await logEvent(p.id, { stage: 'monitor', eventType: 'dependency_resolved', status: hadFailures ? 'warning' : 'success', message: `Monitoring confirmed the blocking dependency is satisfied; execution ${hadFailures ? 'closed as partially completed (failed actions remain)' : 'verified'}` });
       closed.push(p.id);
     }
   }

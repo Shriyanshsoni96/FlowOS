@@ -76,6 +76,7 @@ export async function seedDemo() {
   };
   await up(Employee, d.employees); await up(Task, d.tasks); await up(ErpRequest, d.erp); await up(LmsCourse, d.lms); await up(SupportTicket, d.tickets);
   for (const system of ['erp', 'lms', 'helpdesk', 'tasks']) await IntegrationState.updateOne({ system }, { $setOnInsert: { system, simulateOutage: false, requestCount: 0, demo: true } }, { upsert: true });
-  for (const m of ALL_MODELS) await (m as any).syncIndexes();
+  // createIndexes is additive: it never drops existing indexes (unlike syncIndexes).
+  for (const m of ALL_MODELS) await (m as any).createIndexes();
   return { employees: d.employees.length, tasks: d.tasks.length, erpRequests: d.erp.length, courses: d.lms.length, tickets: d.tickets.length };
 }

@@ -18,9 +18,12 @@ const schema = z.object({
   GEMINI_FALLBACK_MODEL: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_TIMEOUT_MS: z.coerce.number().default(60000),
   FRONTEND_URL: z.string().default('http://localhost:5173'),
+  // Demo-only controls (reset, outage injection, simulated approver). Off in production unless explicitly enabled.
+  ENABLE_SIMULATION_CONTROLS: z.enum(['true', 'false']).optional(),
 });
 
 export const env = schema.parse(process.env);
+export const simulationControlsEnabled = env.ENABLE_SIMULATION_CONTROLS ? env.ENABLE_SIMULATION_CONTROLS === 'true' : env.NODE_ENV !== 'production';
 export const geminiModelSource = process.env.GEMINI_MODEL ? 'env' : 'default';
 
 /** Remove anything that looks like a credential from error text before logging/returning it. */
