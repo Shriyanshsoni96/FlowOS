@@ -13,9 +13,10 @@ const schema = z.object({
   MONGODB_DB: z.string().default('flowos'),
   MONGODB_DNS_SERVERS: z.string().default('8.8.8.8,1.1.1.1'),
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default('gemini-3.5-flash'),
-  // Used once, transparently, when the primary model times out or is overloaded. Empty string disables.
-  GEMINI_FALLBACK_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  // Benchmarked 2026-12-18: flash-lite met all acceptance checks at ~20 s per workflow; see docs/BENCHMARK.md.
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  // Optional: used once, transparently, when the primary model times out or is overloaded. Empty (default) disables.
+  GEMINI_FALLBACK_MODEL: z.string().default(''),
   GEMINI_TIMEOUT_MS: z.coerce.number().default(60000),
   FRONTEND_URL: z.string().default('http://localhost:5173'),
   // Demo-only controls (reset, outage injection, simulated approver). Off in production unless explicitly enabled.

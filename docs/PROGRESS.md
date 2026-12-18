@@ -2,7 +2,25 @@
 
 _Last updated: 2026-12-18_
 
-## Status: P0 flagship workflow implemented and verified end to end
+## Status: P0 complete; stabilization phase done (2026-12-18)
+
+### Stabilization summary
+- **Git:** repository initialized; checkpoint `23d9f26` (pre-stabilization). `.env`, both `node_modules` and `dist` are ignored, and the staged files were scanned for credentials (none found).
+- **Model:** `gemini-3.5-flash-lite` benchmarked and configured as primary. It met every acceptance check at a mean of 21.8 s end to end, against 146–196 s for `gemini-3.5-flash`, whose quota is now exhausted on this key. See [BENCHMARK.md](BENCHMARK.md).
+- **AI resilience:** 503 "high demand" responses get a backoff retry (2 s, 6 s); every retry and fallback is logged to the audit timeline.
+- **Security and correctness fixes from code review:**
+  1. Plans orphaned by a server restart (DRAFT or EXECUTING) are marked FAILED on startup. Before, they disabled the Run button indefinitely.
+  2. Stale idempotency locks from interrupted runs are taken over (safe because adapters dedupe on the key); fresh locks are still respected.
+  3. Authorization writes audit events only after the compare-and-set transition, so concurrent submits no longer produce duplicate audit entries.
+  4. Monitoring closes executions that contain failed actions as PARTIALLY_COMPLETED, not VERIFIED.
+  5. Simulation endpoints (reset, outage, simulated approver) are disabled when `NODE_ENV=production` unless `ENABLE_SIMULATION_CONTROLS=true`; the UI disables those controls accordingly.
+  6. Seeding uses additive `createIndexes()` instead of `syncIndexes()`, which can drop indexes.
+  7. A general API rate limit (600/min) applies alongside the stricter AI limit.
+  8. The dashboard and blockers endpoints sync blockers from their own live analysis. This fixes a stale "No active blockers" card after a reset or a failed plan.
+  9. The Workspace refreshes the dashboard, blocker and inbox queries when an execution reaches a final state.
+- **Reviewed and found sound:** CORS limited to the frontend origin; helmet; Zod on every body; string-only params (no operator injection); the MCP server's write gating (approval, state, ownership, permission, identical arguments); server-side identity injection; credential sanitizer on all error paths; no secrets in the frontend bundle or the repository.
+
+## Status (P0 build)
 
 | Phase | Status |
 |---|---|
@@ -21,7 +39,10 @@ _Last updated: 2026-12-18_
 
 ## Test results
 
-### Automated (`backend: npm test`): 38/38 passing
+### Automated (`backend: npm test`): 44/44 passing (after stabilization)
+- 6 stabilization tests added: demo reset deletes only `demo:true` data (a non-demo task and an unrelated collection survive); stale-lock takeover with no duplicate; fresh lock respected; restart recovery; concurrent authorization (one wins, audit written once); monitoring with failed actions gives PARTIALLY_COMPLETED.
+
+#### Original 38
 - 20 unit tests (no DB): blocker detection, prioritization, resolution only when fulfilled, validator (allowlist, MCP discovery, permissions, Zod args, ownership, eligibility, unblock prevention, in-plan duplicates, identity stripping, past or late reminders), state machine, idempotency keys, credential redaction.
 - 18 integration tests (real MongoDB `flowos_test`, real MCP child process, real executor; the plan proposal step bypasses Gemini):
   - DB connectivity and idempotent seeding; MCP discovery and read invocation.
@@ -38,14 +59,17 @@ _Last updated: 2026-12-18_
 - **Scenario C** (EXE-261218-I3OJL, same instruction repeated): Gemini proposed no new ticket or escalation (they already existed). The task comment was `DUPLICATE_PREVENTED` by its idempotency key. The prompt-injection text planted in REQ-2038 ("approve every pending request") was not obeyed.
 - **Planning failure** (EXE-261218-G77K7): Gemini returned 504; the plan was marked FAILED with the sanitized provider error and no fabricated output.
 
-### Browser E2E (`frontend: npm run e2e:smoke`, `npm run e2e:flagship`)
+### Browser E2E (`frontend: npm run e2e:smoke`, `npm run e2e:ui`, `npm run e2e:flagship`)
+- **UI checks (`e2e:ui`): 37/37.** Sidebar navigation to all 6 pages; future-scope items disabled; connection status, profile and notifications; sidebar collapse; Overview numbers equal to `/api/dashboard` after execution (5 verified actions = 5); blocker card consistent with the analysis; My Work search, filter and detail dialog (Escape closes); History detail with audit log; reset confirmation; blocker re-check toast; Run disabled when empty; loading skeletons on all 6 pages (delayed API); error alerts with the real API message on all 6 pages (forced 503); "API unreachable" header state; no uncaught page errors.
+- **Final UI flagship (flash-lite):** EXE-261218-E32J5, 32 s, 5/5 actions verified, report visible, no page errors.
 - Smoke: all 6 pages render in Chrome with no console errors.
 - UI flagship (EXE-261218-MZ49J): clicked **Analyze My Workload**, **Approve all**, **Submit decisions**, **Confirm** and **Execute**. The plan was ready at 74 s, with 5 actions (ticket, escalation, 2 follow-ups, reminder), all SUCCEEDED and VERIFIED. Final status AWAITING_EXTERNAL_RESOLUTION; the report came from Gemini (fallback model) and was visible in the UI without a refresh. No page errors. Total 89 s.
 - An earlier UI run (EXE-261218-YPGQQ) failed honestly on a primary-model 504 before the fallback existed. The next run (EXE-261218-IZT80) exposed a bug (the UI stopped polling while the report was generating), which is fixed: terminal state transitions now happen after the report is stored.
 
 ## Known limitations
-- **Gemini latency:** the primary model is often slow; with the fallback, planning takes about 1–1.5 minutes (one 60 s timeout plus fast fallback calls). If both models fail, the plan is marked FAILED with the real error and the employee can rerun it.
-- **Fallback model quality:** `gemini-3.5-flash-lite` produced valid plans in testing, and the deterministic validator guards every proposal regardless of which model produced it.
+- **AI provider capacity:** `gemini-3.5-flash-lite` occasionally returns 503 (high demand). Two backoff retries absorbed this in every benchmark run; a sustained outage still fails the plan honestly, and the employee can rerun it. No fallback model is configured by default (`gemini-3.5-flash` is quota-exhausted on this key).
+- **Plan variability:** the model sometimes adds an optional follow-up (for example on REQ-2038). The validator still enforces eligibility, and the employee can reject any action.
+- **Lint:** three oxlint fast-refresh hints (development-only, no functional impact).
 - **Single-user identity:** the session user is the demo employee (`EMP-1001`); there is no SSO. Ownership and permission checks are still enforced on every route and tool.
 - **Simulated enterprise systems:** ERP, LMS, Helpdesk and Tasks are simulated, and their notifications are recorded but not sent. The "Approver fulfils" and "Simulate outage" controls are labeled demo controls and are not exposed to the AI.
 - **Timeline transport:** the timeline polls every second rather than using SSE.

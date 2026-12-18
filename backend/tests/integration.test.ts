@@ -26,6 +26,7 @@ const flagshipProposals = () => [
 async function buildPlan(proposals: ProposedAction[]) {
   const id = await createPlanRecord(U, 'test instruction');
   const ctx = await retrieveContextViaMcp(U);
+  await syncBlockers(U, analyze(ctx)); // mirrors runPlanning (blockers are persisted during Detect)
   const tools = (await listMcpTools()).map((t) => t.name);
   const { accepted, rejected } = validatePlan(proposals, ctx, tools);
   await transition(id, 'DRAFT', 'AWAITING_AUTHORIZATION', 'test', { actions: accepted, rejectedProposals: rejected });

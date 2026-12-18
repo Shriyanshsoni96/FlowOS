@@ -61,7 +61,7 @@ export function Integrations() {
                   <td className="py-3 font-mono text-[11.5px]">{s.requestCount}</td>
                   <td className="px-4 py-3">
                     <label className="inline-flex cursor-pointer items-center gap-2 text-[11.5px]">
-                      <input type="checkbox" className="peer sr-only" checked={s.simulateOutage} disabled={outage.isPending} onChange={(e) => outage.mutate({ system: s.id, enabled: e.target.checked })} />
+                      <input type="checkbox" className="peer sr-only" checked={s.simulateOutage} disabled={outage.isPending || !d.simulationControls} onChange={(e) => outage.mutate({ system: s.id, enabled: e.target.checked })} />
                       <span className="relative h-4 w-7 rounded-full bg-slate-300 transition-colors after:absolute after:top-0.5 after:left-0.5 after:size-3 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-danger peer-checked:after:translate-x-3 peer-focus-visible:ring-2 peer-focus-visible:ring-primary" />
                       Simulate outage
                     </label>
@@ -85,7 +85,7 @@ export function Integrations() {
       </Panel>
 
       <div className="flex justify-end">
-        <Button variant="danger" icon={<RotateCcw className="size-3.5" />} onClick={() => setConfirmReset(true)}>Reset demo data</Button>
+        <Button variant="danger" icon={<RotateCcw className="size-3.5" />} disabled={!d.simulationControls} title={d.simulationControls ? undefined : 'Simulation controls are disabled in this environment'} onClick={() => setConfirmReset(true)}>Reset demo data</Button>
       </div>
       <Dialog open={confirmReset} onClose={() => setConfirmReset(false)} title="Reset FlowOS demo data?"
         footer={<><Button onClick={() => setConfirmReset(false)}>Cancel</Button><Button variant="primary" loading={reset.isPending} onClick={() => { setConfirmReset(false); reset.mutate(); }}>Reset</Button></>}>

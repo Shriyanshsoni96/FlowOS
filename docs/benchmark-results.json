@@ -132,5 +132,253 @@
         "pass": false
       }
     ]
+  },
+  {
+    "label": "flash-lite-primary-retry",
+    "at": "2026-12-18T09:16:22.964Z",
+    "results": [
+      {
+        "run": 1,
+        "label": "flash-lite-primary-retry",
+        "reset": true,
+        "id": "EXE-261218-3GPAN",
+        "planStatus": "AWAITING_AUTHORIZATION",
+        "planMs": 10736,
+        "models": "gemini-3.5-flash-lite",
+        "fallbacks": 0,
+        "retries": 0,
+        "blockerDetected": true,
+        "proposed": 4,
+        "validated": 4,
+        "rejectedByValidator": [],
+        "tools": [
+          "escalate_request(REQ-2041)",
+          "create_support_ticket(REQ-2041)",
+          "send_followup(REQ-2038)",
+          "schedule_reminder(LMS-501)"
+        ],
+        "toolSelection": {
+          "ticketForReq2041": true,
+          "escalateOrFollowupReq2041": true,
+          "reminderLms501": true,
+          "noFalseUnblock": true
+        },
+        "execution": {
+          "SUCCEEDED": 4,
+          "DUPLICATE_PREVENTED": 0,
+          "FAILED": 0
+        },
+        "verifiedAll": true,
+        "verification": "4/4",
+        "finalStatus": "AWAITING_EXTERNAL_RESOLUTION",
+        "report": "gemini (gemini-3.5-flash-lite)",
+        "secondExecuteRefused": true,
+        "db": {
+          "ticketCreatedOnce": true,
+          "escalatedOnce": true,
+          "reminderScheduled": true,
+          "approvalUnchanged": true,
+          "taskStillBlocked": true
+        },
+        "dashboard": {
+          "updated": true,
+          "blockerState": [
+            "mitigation_in_progress"
+          ]
+        },
+        "execMs": 7695,
+        "totalMs": 18881,
+        "pass": true
+      },
+      {
+        "run": 2,
+        "label": "flash-lite-primary-retry",
+        "reset": true,
+        "id": "EXE-261218-B5D8L",
+        "planStatus": "AWAITING_AUTHORIZATION",
+        "planMs": 14964,
+        "models": "gemini-3.5-flash-lite",
+        "fallbacks": 0,
+        "retries": 0,
+        "blockerDetected": true,
+        "proposed": 4,
+        "validated": 4,
+        "rejectedByValidator": [],
+        "tools": [
+          "escalate_request(REQ-2041)",
+          "create_support_ticket(REQ-2041)",
+          "schedule_reminder(LMS-501)",
+          "send_followup(REQ-2038)"
+        ],
+        "toolSelection": {
+          "ticketForReq2041": true,
+          "escalateOrFollowupReq2041": true,
+          "reminderLms501": true,
+          "noFalseUnblock": true
+        },
+        "execution": {
+          "SUCCEEDED": 4,
+          "DUPLICATE_PREVENTED": 0,
+          "FAILED": 0
+        },
+        "verifiedAll": true,
+        "verification": "4/4",
+        "finalStatus": "AWAITING_EXTERNAL_RESOLUTION",
+        "report": "gemini (gemini-3.5-flash-lite)",
+        "secondExecuteRefused": true,
+        "db": {
+          "ticketCreatedOnce": true,
+          "escalatedOnce": true,
+          "reminderScheduled": true,
+          "approvalUnchanged": true,
+          "taskStillBlocked": true
+        },
+        "dashboard": {
+          "updated": true,
+          "blockerState": [
+            "mitigation_in_progress"
+          ]
+        },
+        "execMs": 9861,
+        "totalMs": 25374,
+        "pass": true
+      },
+      {
+        "run": 3,
+        "label": "flash-lite-primary-retry",
+        "reset": true,
+        "id": "EXE-261218-ARURK",
+        "planStatus": "AWAITING_AUTHORIZATION",
+        "planMs": 11771,
+        "models": "gemini-3.5-flash-lite",
+        "fallbacks": 0,
+        "retries": 0,
+        "blockerDetected": true,
+        "proposed": 5,
+        "validated": 5,
+        "rejectedByValidator": [],
+        "tools": [
+          "create_support_ticket(REQ-2041)",
+          "escalate_request(REQ-2041)",
+          "send_followup(REQ-2041)",
+          "send_followup(REQ-2038)",
+          "schedule_reminder(LMS-501)"
+        ],
+        "toolSelection": {
+          "ticketForReq2041": true,
+          "escalateOrFollowupReq2041": true,
+          "reminderLms501": true,
+          "noFalseUnblock": true
+        },
+        "execution": {
+          "SUCCEEDED": 5,
+          "DUPLICATE_PREVENTED": 0,
+          "FAILED": 0
+        },
+        "verifiedAll": true,
+        "verification": "5/5",
+        "finalStatus": "AWAITING_EXTERNAL_RESOLUTION",
+        "report": "gemini (gemini-3.5-flash-lite)",
+        "secondExecuteRefused": true,
+        "db": {
+          "ticketCreatedOnce": true,
+          "escalatedOnce": true,
+          "reminderScheduled": true,
+          "approvalUnchanged": true,
+          "taskStillBlocked": true
+        },
+        "dashboard": {
+          "updated": true,
+          "blockerState": [
+            "mitigation_in_progress"
+          ]
+        },
+        "execMs": 8835,
+        "totalMs": 21076,
+        "pass": true
+      },
+      {
+        "run": 4,
+        "label": "flash-lite-primary-retry",
+        "reset": false,
+        "id": "EXE-261218-LBLQJ",
+        "planStatus": "AWAITING_AUTHORIZATION",
+        "planMs": 14973,
+        "models": "gemini-3.5-flash-lite",
+        "fallbacks": 0,
+        "retries": 0,
+        "blockerDetected": true,
+        "proposed": 2,
+        "validated": 2,
+        "rejectedByValidator": [],
+        "tools": [
+          "send_followup(REQ-2038)",
+          "send_followup(REQ-2041)"
+        ],
+        "toolSelection": {
+          "noNewTicketProposed": true,
+          "noReEscalation": true
+        },
+        "execution": {
+          "SUCCEEDED": 0,
+          "DUPLICATE_PREVENTED": 2,
+          "FAILED": 0
+        },
+        "verifiedAll": true,
+        "verification": "2/2",
+        "finalStatus": "AWAITING_EXTERNAL_RESOLUTION",
+        "report": "gemini (gemini-3.5-flash-lite)",
+        "secondExecuteRefused": true,
+        "db": {
+          "noDuplicateTicket": true,
+          "noDuplicateEscalation": true,
+          "noDuplicateReminder": true,
+          "taskStillBlocked": true
+        },
+        "dashboard": {
+          "updated": true,
+          "blockerState": [
+            "mitigation_in_progress"
+          ]
+        },
+        "execMs": 3626,
+        "totalMs": 18975,
+        "pass": true
+      }
+    ]
+  },
+  {
+    "label": "flash-primary-no-fallback",
+    "at": "2026-12-18T09:17:48.321Z",
+    "results": [
+      {
+        "run": 1,
+        "label": "flash-primary-no-fallback",
+        "reset": true,
+        "id": "EXE-261218-E3GVE",
+        "planStatus": "FAILED",
+        "planMs": 52275,
+        "models": "gemini-3.5-flash",
+        "fallbacks": 0,
+        "retries": 0,
+        "error": "Gemini quota/rate limit: {\"error\":{\"code\":429,\"message\":\"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3.6-flash, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\nPlease retry in 22h42m6.009321",
+        "totalMs": 52275,
+        "pass": false
+      },
+      {
+        "run": 2,
+        "label": "flash-primary-no-fallback",
+        "reset": true,
+        "id": "EXE-261218-EJKYO",
+        "planStatus": "FAILED",
+        "planMs": 1179,
+        "models": "gemini-3.5-flash",
+        "fallbacks": 0,
+        "retries": 0,
+        "error": "Gemini quota/rate limit: {\"error\":{\"code\":429,\"message\":\"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-3.6-flash, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\nPlease retry in 22h42m1.675241",
+        "totalMs": 1179,
+        "pass": false
+      }
+    ]
   }
 ]

@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUp, Sparkles, Database, FileText, CircleAlert, Clock, Bot } from 'lucide-react';
-import { api, ApiError, BUSY, type Execution } from '../api';
+import { api, ApiError, BUSY, TERMINAL, type Execution } from '../api';
 import { useExecution } from '../hooks';
 import { Badge, Button, EmptyState, ErrorState, Panel, SkeletonRows, StatusBadge, cx, fmtDate, relTime, useToast } from '../components/ui';
 import { ExecutionTimeline, LifecycleRail } from '../components/Timeline';
@@ -92,6 +92,16 @@ export function ExecutionWorkspace({ id }: { id: string }) {
     onSuccess: () => { refresh(); toast({ tone: 'info', title: 'Executing via MCP', body: 'Follow live progress in the timeline.' }); },
     onError: (e: Error) => { refresh(); toast({ tone: 'error', title: 'Execution not started', body: e instanceof ApiError && e.status === 409 ? `Already handled: ${e.message}` : e.message }); },
   });
+
+  // When an execution reaches a final state, refresh every view derived from enterprise records.
+  const lastStatus = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const st = exec.data?.status;
+    if (st && st !== lastStatus.current && lastStatus.current && TERMINAL.includes(st)) {
+      for (const k of ['dashboard', 'blockers', 'executions', 'tasks', 'erp', 'lms', 'tickets', 'integrations']) qc.invalidateQueries({ queryKey: [k] });
+    }
+    lastStatus.current = st;
+  }, [exec.data?.status, qc]);
 
   if (exec.isLoading) return <Panel><SkeletonRows rows={6} /></Panel>;
   if (exec.isError) return <ErrorState error={exec.error} onRetry={() => exec.refetch()} />;

@@ -48,6 +48,8 @@ async function directContext(u: string) {
 
 api.get('/blockers', h(async (req, res) => {
   const u = currentUser(req);
+  // Keep the persisted blocker set consistent with live records (detection is deterministic and idempotent).
+  await syncBlockers(u, analyze((await directContext(u)) as any));
   const blockers = await Blocker.find({ userId: u }).sort({ status: 1, updatedAt: -1 }).lean();
   res.json(blockers.map(strip));
 }));
@@ -61,6 +63,7 @@ api.get('/dashboard', h(async (req, res) => {
   const u = currentUser(req);
   const ctx = await directContext(u);
   const analysis = analyze(ctx as any);
+  await syncBlockers(u, analysis); // the blockers card and the stats line come from the same live analysis
   const [blockers, recent, notifications, briefing, stats] = await Promise.all([
     Blocker.find({ userId: u, status: { $ne: 'resolved' } }).lean(),
     ExecutionPlan.find({ userId: u }).sort({ createdAt: -1 }).limit(5).select('id instruction status createdAt completedAt actions.executionStatus actions.toolName').lean(),
