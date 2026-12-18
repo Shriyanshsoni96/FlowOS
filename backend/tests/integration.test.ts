@@ -233,3 +233,65 @@ describe('REST API contracts', () => {
     expect(JSON.stringify(health.body)).not.toMatch(/mongodb\+srv|AIza/);
   });
 });
+
+describe('stabilization: reset safety, recovery and concurrency', () => {
+  it('demo reset removes only demo:true records and never touches non-demo or unrelated data', async () => {
+    const mongoose = (await import('mongoose')).default;
+    const db = mongoose.connection.db!;
+    await Task.collection.insertOne({ id: 'TSK-REAL-1', userId: U, title: 'Non-demo task', status: 'todo', demo: false } as any);
+    await db.collection('unrelated_collection').insertOne({ marker: 'keep-me' });
+    await SupportTicket.create({ id: 'TKT-DEMO-X', userId: U, title: 'demo ticket created by tool', status: 'open' } as any); // defaults to demo:true
+    try {
+      await resetDemo();
+      expect(await Task.countDocuments({ id: 'TSK-REAL-1' })).toBe(1);
+      expect(await db.collection('unrelated_collection').countDocuments({ marker: 'keep-me' })).toBe(1);
+      expect(await SupportTicket.countDocuments({ id: 'TKT-DEMO-X' })).toBe(0);
+      expect(await ErpRequest.countDocuments({ id: 'REQ-2041', status: 'pending_approval' })).toBe(1);
+    } finally {
+      await Task.collection.deleteOne({ id: 'TSK-REAL-1' });
+      await db.collection('unrelated_collection').drop().catch(() => {});
+    }
+  });
+  it('a stale in-progress idempotency lock (interrupted run) is taken over without creating duplicates', async () => {
+    const { IdempotencyRecord } = await import('../src/models.js');
+    const { id, accepted } = await buildPlan([flagshipProposals()[0]]);
+    const old = new Date(Date.now() - 10 * 60_000);
+    await IdempotencyRecord.create({ key: accepted[0].idempotencyKey, executionId: 'EXE-crashed', actionId: 'A1', toolName: 'create_support_ticket', status: 'in_progress', createdAt: old, updatedAt: old });
+    const done = await approveAndRun(id);
+    expect(done.actions[0].executionStatus).toBe('SUCCEEDED');
+    expect(await SupportTicket.countDocuments({ relatedRequestId: 'REQ-2041' })).toBe(1);
+  });
+  it('a fresh in-progress lock is respected (no concurrent double write)', async () => {
+    const { IdempotencyRecord } = await import('../src/models.js');
+    const { id, accepted } = await buildPlan([flagshipProposals()[0]]);
+    await IdempotencyRecord.create({ key: accepted[0].idempotencyKey, executionId: 'EXE-other', actionId: 'A1', toolName: 'create_support_ticket', status: 'in_progress', createdAt: new Date(), updatedAt: new Date() });
+    const done = await approveAndRun(id);
+    expect(done.actions[0].executionStatus).toBe('DUPLICATE_PREVENTED');
+    expect(await SupportTicket.countDocuments({ relatedRequestId: 'REQ-2041' })).toBe(0);
+  });
+  it('executions interrupted by a restart are marked FAILED so they cannot block new commands', async () => {
+    const { recoverInterruptedExecutions } = await import('../src/engine/executor.js');
+    const id = await createPlanRecord(U, 'interrupted');
+    expect(await recoverInterruptedExecutions()).toBeGreaterThanOrEqual(1);
+    const p = await ExecutionPlan.findOne({ id }).lean();
+    expect(p?.status).toBe('FAILED');
+    expect(p?.error).toMatch(/server restart/);
+  });
+  it('concurrent authorizations: exactly one succeeds and the audit log is written once', async () => {
+    const { id } = await buildPlan(flagshipProposals());
+    const decisions = ['A1', 'A2', 'A3'].map((a) => ({ actionId: a, decision: 'APPROVED' as const }));
+    const results = await Promise.allSettled([authorizePlan(id, U, decisions), authorizePlan(id, U, decisions)]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(await ExecutionLog.countDocuments({ executionId: id, eventType: 'action_approved' })).toBe(3);
+  });
+  it('monitoring closes an execution with failed actions as PARTIALLY_COMPLETED, not VERIFIED', async () => {
+    const { id } = await buildPlan(flagshipProposals());
+    await IntegrationState.updateOne({ system: 'lms' }, { $set: { simulateOutage: true } });
+    try { await approveAndRun(id); } finally { await IntegrationState.updateOne({ system: 'lms' }, { $set: { simulateOutage: false } }); }
+    expect((await ExecutionPlan.findOne({ id }).lean())?.status).toBe('AWAITING_EXTERNAL_RESOLUTION');
+    await ErpRequest.updateOne({ id: 'REQ-2041' }, { $set: { status: 'fulfilled' } });
+    const m = await monitorBlockers(U);
+    expect(m.closedExecutions).toContain(id);
+    expect((await ExecutionPlan.findOne({ id }).lean())?.status).toBe('PARTIALLY_COMPLETED');
+  });
+});
