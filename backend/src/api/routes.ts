@@ -2,8 +2,9 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import { adapters, AppError } from '../adapters/index.js';
-import { Employee, Blocker, ExecutionPlan, ExecutionLog, Notification, IntegrationState, Briefing, ErpRequest } from '../models.js';
-import { DEMO_EMPLOYEE_ID, resetDemo } from '../seed.js';
+import { Employee, Blocker, ExecutionPlan, ExecutionLog, Notification, IntegrationState, Briefing } from '../models.js';
+import { DEMO_EMPLOYEE_ID, DEMO_IT_SUPPORT_ID, resetDemo } from '../seed.js';
+import { itSupport, type Actor } from '../adapters/itSupport.js';
 import { analyze } from '../engine/analysis.js';
 import { createPlanRecord, runPlanning, retrieveContextViaMcp, syncBlockers } from '../engine/orchestrator.js';
 import { authorizePlan, startExecution, executeInBackground, monitorBlockers } from '../engine/executor.js';
@@ -15,10 +16,34 @@ import { READ_TOOLS, WRITE_TOOLS, VERIFY_TOOLS } from '../mcp/toolPolicy.js';
 
 export const api = Router();
 const h = (fn: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
-/** Single-user prototype: the session identity is the demo employee. Every route still enforces ownership. */
-const currentUser = (_req: Request) => DEMO_EMPLOYEE_ID;
+/**
+ * DEMO PERSONAS, NOT AUTHENTICATION. The prototype has no login: the X-FlowOS-Persona header selects one of two
+ * seeded demo identities. Identity is still resolved server-side (never taken from the body), and permissions come
+ * from the persona's employee record in MongoDB. Persona switching is disabled when simulation controls are off.
+ */
+const PERSONAS = { employee: DEMO_EMPLOYEE_ID, it_support: DEMO_IT_SUPPORT_ID } as const;
+type Persona = keyof typeof PERSONAS;
+function personaOf(req: Request): Persona {
+  const raw = (req.get('x-flowos-persona') ?? 'employee').trim().toLowerCase();
+  if (!(raw in PERSONAS)) throw new AppError('VALIDATION', `Unknown demo persona "${raw.slice(0, 30)}"`, 400);
+  if (raw !== 'employee' && !simulationControlsEnabled) throw new AppError('FORBIDDEN', 'Demo persona switching is disabled in this environment', 403);
+  return raw as Persona;
+}
+const currentUser = (req: Request) => PERSONAS[personaOf(req)];
+/** Routes that act on the employee's own work (AI planning, approvals, execution, re-checks). */
+const employeeOnly = (req: Request, _res: Response, next: NextFunction) => {
+  try { next(personaOf(req) === 'employee' ? undefined : new AppError('FORBIDDEN', 'This action is only available to the employee persona', 403)); } catch (e) { next(e); }
+};
+async function actorOf(req: Request): Promise<Actor> {
+  const persona = personaOf(req);
+  const e = await Employee.findOne({ id: PERSONAS[persona] }).lean();
+  if (!e) throw new AppError('NOT_FOUND', 'Persona not seeded. Run npm run seed.', 404);
+  return { id: e.id, name: e.name ?? e.id, persona, permissions: (e.permissions ?? []) as string[] };
+}
 const strip = (d: any) => { if (!d) return d; const { _id, demo, ...r } = d; return r; };
 const aiLimiter = rateLimit({ windowMs: 60_000, limit: 12, standardHeaders: true, legacyHeaders: false, message: { error: { code: 'RATE_LIMITED', message: 'Too many AI requests; try again in a minute' } } });
+
+api.use((req, _res, next) => { try { personaOf(req); next(); } catch (e) { next(e); } });
 
 api.get('/health', h(async (_req, res) => {
   res.json({ status: dbHealth.connected ? 'ok' : 'degraded', database: { connected: dbHealth.connected, lastError: dbHealth.lastError }, mcp: { connected: mcpHealth.connected, tools: mcpHealth.toolCount }, ai: { configured: aiHealth.configured, model: aiHealth.model } });
@@ -54,9 +79,9 @@ api.get('/blockers', h(async (req, res) => {
   res.json(blockers.map(strip));
 }));
 
-api.post('/blockers/recheck', h(async (req, res) => {
+api.post('/blockers/recheck', employeeOnly, h(async (req, res) => {
   const out = await monitorBlockers(currentUser(req));
-  res.json({ activeBlockers: out.activeBlockers.map(strip), closedExecutions: out.closedExecutions, analyzedAt: out.analysis.analyzedAt });
+  res.json({ activeBlockers: out.activeBlockers.map(strip), resolvedBlockers: out.resolvedBlockers, unblockedTasks: out.unblockedTasks, closedExecutions: out.closedExecutions, analyzedAt: out.analysis.analyzedAt });
 }));
 
 api.get('/dashboard', h(async (req, res) => {
@@ -105,15 +130,23 @@ api.post('/simulation/outage', h(async (req, res) => {
   await IntegrationState.updateOne({ system: body.system }, { $set: { simulateOutage: body.enabled } }, { upsert: true });
   res.json({ system: body.system, simulateOutage: body.enabled });
 }));
-api.post('/simulation/erp/:id/fulfil', h(async (req, res) => {
-  // Simulates the IT approver granting access in the external ERP. Not exposed to the AI or MCP.
-  const r = await ErpRequest.findOneAndUpdate({ id: String(req.params.id), userId: currentUser(req), status: { $in: ['submitted', 'pending_approval', 'approved'] } }, { $set: { status: 'fulfilled', updatedAt: new Date() } }, { new: true }).lean();
-  if (!r) throw new AppError('NOT_FOUND', 'Request not found or not pending', 404);
-  res.json({ id: r.id, status: r.status, actor: 'simulated external approver' });
-}));
 api.post('/simulation/reset', h(async (_req, res) => res.json({ reset: await resetDemo() })));
 
-api.post('/ai/briefing', aiLimiter, h(async (req, res) => {
+/** IT Support Console (demo persona). Permissions are checked against the actor's employee record. */
+const noteSchema = (field: string) => z.object({ [field]: z.string().trim().min(5, 'Add a note of at least 5 characters').max(1000) });
+api.get('/it/queue', h(async (req, res) => res.json(await itSupport.queue(await actorOf(req)))));
+api.get('/it/requests', h(async (req, res) => res.json(await itSupport.requests(await actorOf(req)))));
+api.get('/it/audit', h(async (req, res) => res.json(await itSupport.auditLog(await actorOf(req)))));
+api.post('/it/requests/:id/fulfil', h(async (req, res) => {
+  const { note } = noteSchema('note').parse(req.body) as { note: string };
+  res.json(await itSupport.fulfilRequest(await actorOf(req), String(req.params.id), note));
+}));
+api.post('/it/tickets/:id/resolve', h(async (req, res) => {
+  const { resolutionNote } = noteSchema('resolutionNote').parse(req.body) as { resolutionNote: string };
+  res.json(await itSupport.resolveTicket(await actorOf(req), String(req.params.id), resolutionNote));
+}));
+
+api.post('/ai/briefing', aiLimiter, employeeOnly, h(async (req, res) => {
   const u = currentUser(req);
   const ctx = await retrieveContextViaMcp(u);
   const analysis = analyze(ctx);
@@ -124,7 +157,7 @@ api.post('/ai/briefing', aiLimiter, h(async (req, res) => {
   res.json(strip(doc.toObject()));
 }));
 
-api.post('/ai/command', aiLimiter, h(async (req, res) => {
+api.post('/ai/command', aiLimiter, employeeOnly, h(async (req, res) => {
   const { instruction } = z.object({ instruction: z.string().trim().min(3).max(1000) }).parse(req.body);
   const u = currentUser(req);
   const active = await ExecutionPlan.findOne({ userId: u, status: { $in: ['DRAFT', 'EXECUTING'] }, createdAt: { $gt: new Date(Date.now() - 5 * 60_000) } }).lean();
@@ -135,11 +168,11 @@ api.post('/ai/command', aiLimiter, h(async (req, res) => {
 }));
 
 const decisionsSchema = z.object({ decisions: z.array(z.object({ actionId: z.string().min(1), decision: z.enum(['APPROVED', 'REJECTED']) })).min(1).max(20) });
-api.post('/plans/:id/authorize', h(async (req, res) => {
+api.post('/plans/:id/authorize', employeeOnly, h(async (req, res) => {
   const { decisions } = decisionsSchema.parse(req.body);
   res.json(strip(await authorizePlan(String(req.params.id), currentUser(req), decisions)));
 }));
-api.post('/plans/:id/execute', h(async (req, res) => {
+api.post('/plans/:id/execute', employeeOnly, h(async (req, res) => {
   const u = currentUser(req);
   await startExecution(String(req.params.id), u);
   executeInBackground(String(req.params.id), u);

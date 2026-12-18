@@ -1,6 +1,8 @@
 import { Employee, Task, ErpRequest, LmsCourse, SupportTicket, IntegrationState, ALL_MODELS } from './models.js';
 
 export const DEMO_EMPLOYEE_ID = 'EMP-1001';
+/** Demo IT Support persona (the approver on REQ-2041). Selected by the demo persona switcher, not by login. */
+export const DEMO_IT_SUPPORT_ID = 'EMP-2001';
 
 const DAY = 86400000;
 function at(daysFromNow: number, hour?: number) {
@@ -17,6 +19,11 @@ export function demoData() {
       role: 'Senior Software Engineer', managerName: 'Kavya Rao', location: 'Bengaluru', timezone: 'Asia/Kolkata',
       permissions: ['erp:read', 'erp:followup', 'erp:escalate', 'lms:read', 'lms:reminder', 'helpdesk:read', 'helpdesk:create', 'helpdesk:followup', 'tasks:read', 'tasks:comment', 'tasks:update_own'],
       preferences: { reminderChannel: 'email', workdayStartHour: 9 },
+    }, {
+      id: DEMO_IT_SUPPORT_ID, name: 'Rohan Kapoor', email: 'rohan.kapoor@example.com', departmentId: 'DEP-IT-ASSET', department: 'IT Asset Management',
+      role: 'IT Asset Manager', managerName: 'Neha Iyer', location: 'Bengaluru', timezone: 'Asia/Kolkata',
+      permissions: ['it:tickets:read', 'it:requests:read', 'it:tickets:resolve', 'it:access:fulfil'],
+      preferences: {},
     }],
     tasks: [
       { id: 'TSK-301', userId: u, title: 'Deliver client analytics dashboard (Q4 release)', project: 'Helios Client Portal',

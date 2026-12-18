@@ -296,3 +296,79 @@ describe('stabilization: reset safety, recovery and concurrency', () => {
     expect((await ExecutionPlan.findOne({ id }).lean())?.status).toBe('PARTIALLY_COMPLETED');
   });
 });
+
+describe('IT Support Console: external resolution of a blocker (demo personas)', () => {
+  const app = createApp();
+  const asIt = (r: request.Test) => r.set('X-FlowOS-Persona', 'it_support');
+
+  it('ticket creation -> IT fulfils access and resolves ticket -> re-check verifies, resolves blocker, unblocks (not completes) the task', async () => {
+    // 1. Employee workflow: FlowOS creates the ticket and escalates REQ-2041.
+    const { id } = await buildPlan(flagshipProposals());
+    const run = await approveAndRun(id);
+    expect(run.status).toBe('AWAITING_EXTERNAL_RESOLUTION');
+    const ticketId = (await SupportTicket.findOne({ userId: U, relatedRequestId: 'REQ-2041', status: 'open' }).lean())!.id;
+    expect(ticketId).toMatch(/^TKT-/);
+
+    // 2. IT queue shows the actual ticket with the related ERP request and the dependent task.
+    const queue = await asIt(request(app).get('/api/it/queue'));
+    expect(queue.status).toBe(200);
+    const row = queue.body.find((t: any) => t.id === ticketId);
+    expect(row).toMatchObject({ status: 'open', relatedRequestId: 'REQ-2041', requester: { id: U } });
+    expect(row.relatedRequest).toMatchObject({ id: 'REQ-2041', status: 'pending_approval', escalationLevel: 1 });
+    expect(row.dependentTasks.map((t: any) => t.id)).toContain('TSK-301');
+    const reqs = await asIt(request(app).get('/api/it/requests'));
+    expect(reqs.body.find((r: any) => r.id === 'REQ-2041')).toMatchObject({ eligibleForFulfilment: true });
+    expect(reqs.body.every((r: any) => r.requestType === 'software_access')).toBe(true);
+
+    // 3. Permissions: the employee cannot fulfil their own access or use the IT console; IT cannot run the employee's AI.
+    expect((await request(app).post('/api/it/requests/REQ-2041/fulfil').send({ note: 'self-grant attempt' })).status).toBe(403);
+    expect((await request(app).get('/api/it/queue')).status).toBe(403);
+    expect((await asIt(request(app).post('/api/ai/command')).send({ instruction: 'do something' })).status).toBe(403);
+    expect((await asIt(request(app).post('/api/blockers/recheck'))).status).toBe(403);
+    expect((await request(app).get('/api/tasks').set('X-FlowOS-Persona', 'admin')).status).toBe(400);
+    expect((await asIt(request(app).post('/api/it/requests/REQ-2041/fulfil')).send({ note: 'x' })).status).toBe(400); // note required
+    expect((await asIt(request(app).post('/api/it/requests/REQ-2038/fulfil')).send({ note: 'not software access' })).status).toBe(409);
+    expect((await ErpRequest.findOne({ id: 'REQ-2041' }).lean())?.status).toBe('pending_approval');
+
+    // Before IT acts, a re-check changes nothing.
+    let recheck = await request(app).post('/api/blockers/recheck');
+    expect(recheck.body.activeBlockers).toHaveLength(1);
+    expect(recheck.body.unblockedTasks).toEqual([]);
+
+    // 4. IT fulfils the access request and resolves the ticket, with notes; both persisted with audit records.
+    const ful = await asIt(request(app).post('/api/it/requests/REQ-2041/fulfil')).send({ note: 'DataLens Pro licence assigned; SSO group added.' });
+    expect(ful.status).toBe(200);
+    expect(ful.body.request).toMatchObject({ status: 'fulfilled', fulfilment: { by: 'EMP-2001', byName: 'Rohan Kapoor' } });
+    expect((await asIt(request(app).post('/api/it/requests/REQ-2041/fulfil')).send({ note: 'second time around' })).status).toBe(409);
+    const res = await asIt(request(app).post(`/api/it/tickets/${ticketId}/resolve`)).send({ resolutionNote: 'Access granted under REQ-2041; user confirmed login.' });
+    expect(res.status).toBe(200);
+    expect((await SupportTicket.findOne({ id: ticketId }).lean())).toMatchObject({ status: 'resolved', resolution: { byName: 'Rohan Kapoor', note: 'Access granted under REQ-2041; user confirmed login.' } });
+    expect((await asIt(request(app).post(`/api/it/tickets/${ticketId}/resolve`)).send({ resolutionNote: 'resolve it again' })).status).toBe(409);
+    const audit = await asIt(request(app).get('/api/it/audit'));
+    expect(audit.body.map((a: any) => a.action)).toEqual(expect.arrayContaining(['erp.request.fulfilled', 'helpdesk.ticket.resolved']));
+    // The task is untouched by IT: still blocked until FlowOS re-checks.
+    expect((await Task.findOne({ id: 'TSK-301' }).lean())?.status).toBe('blocked');
+
+    // 5. Employee re-checks: ERP re-read via MCP, blocker resolved with evidence, task unblocked to "todo" (never "done").
+    recheck = await request(app).post('/api/blockers/recheck');
+    expect(recheck.status).toBe(200);
+    expect(recheck.body.activeBlockers).toHaveLength(0);
+    expect(recheck.body.resolvedBlockers[0].evidence.join()).toMatch(/get_request_status\(REQ-2041\).*status=fulfilled, fulfilled by Rohan Kapoor/);
+    expect(recheck.body.unblockedTasks).toEqual([expect.objectContaining({ taskId: 'TSK-301', previousStatus: 'blocked', status: 'todo' })]);
+    expect(recheck.body.closedExecutions).toContain(id);
+    const task = (await Task.findOne({ id: 'TSK-301' }).lean())!;
+    expect(task.status).toBe('todo');
+    expect(task.comments!.some((c: any) => /Unblocked by FlowOS/.test(c.text!))).toBe(true);
+    const blocker = (await Blocker.findOne({ key: 'dep:TSK-301:erp_request:REQ-2041' }).lean())!;
+    expect(blocker.status).toBe('resolved');
+    expect(blocker.resolutionEvidence!.join()).toMatch(/fulfilled/);
+    const exe = (await ExecutionPlan.findOne({ id }).lean())!;
+    expect(exe.status).toBe('VERIFIED');
+    expect((await ExecutionLog.find({ executionId: id, eventType: { $in: ['dependency_verified', 'task_unblocked'] } }).lean()).length).toBe(2);
+
+    // 6. A second re-check is idempotent: no duplicate unblock, comment or audit.
+    recheck = await request(app).post('/api/blockers/recheck');
+    expect(recheck.body.unblockedTasks).toEqual([]);
+    expect((await Task.findOne({ id: 'TSK-301' }).lean())!.comments!.filter((c: any) => /Unblocked by FlowOS/.test(c.text!))).toHaveLength(1);
+  });
+});

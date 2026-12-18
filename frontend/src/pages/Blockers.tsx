@@ -13,7 +13,7 @@ export function Blockers() {
   const blockers = useQuery({ queryKey: ['blockers'], queryFn: () => api.get<any[]>('/blockers') });
   const recheck = useMutation({
     mutationFn: () => api.post<any>('/blockers/recheck'),
-    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['blockers'] }); qc.invalidateQueries({ queryKey: ['dashboard'] }); toast({ tone: 'info', title: 'Dependencies re-checked via MCP', body: `${r.activeBlockers.length} active blocker(s)${r.closedExecutions.length ? `; ${r.closedExecutions.length} execution(s) now verified` : ''}` }); },
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['blockers'] }); qc.invalidateQueries({ queryKey: ['dashboard'] }); toast({ tone: 'info', title: 'Dependencies re-checked via MCP', body: `${r.activeBlockers.length} active blocker(s)${r.unblockedTasks?.length ? `; unblocked ${r.unblockedTasks.map((t: any) => `${t.taskId} → To do`).join(', ')}` : ''}${r.closedExecutions.length ? `; ${r.closedExecutions.length} execution(s) now verified` : ''}` }); qc.invalidateQueries({ queryKey: ['tasks'] }); qc.invalidateQueries({ queryKey: ['executions'] }); },
     onError: (e: Error) => toast({ tone: 'error', title: 'Re-check failed', body: e.message }),
   });
   const plan = useMutation({
@@ -21,12 +21,6 @@ export function Blockers() {
     onSuccess: (r) => nav(`/workspace?exec=${r.id}`),
     onError: (e: Error) => toast({ tone: 'error', title: 'Could not generate plan', body: e.message }),
   });
-  const simulateFulfil = useMutation({
-    mutationFn: (id: string) => api.post(`/simulation/erp/${id}/fulfil`),
-    onSuccess: () => { toast({ tone: 'success', title: 'Simulated: IT approver fulfilled the request', body: 'Now run a re-check to let monitoring confirm resolution.' }); qc.invalidateQueries(); },
-    onError: (e: Error) => toast({ tone: 'error', title: 'Simulation failed', body: e.message }),
-  });
-
   const active = (blockers.data ?? []).filter((b) => b.status !== 'resolved');
   const resolved = (blockers.data ?? []).filter((b) => b.status === 'resolved');
 
@@ -62,11 +56,7 @@ export function Blockers() {
             </div>
           </div>
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-            {b.rootCauseRef?.type === 'erp_request' ? (
-              <Button size="sm" variant="ghost" loading={simulateFulfil.isPending} onClick={() => simulateFulfil.mutate(b.rootCauseRef.id)} title="Demo control: simulates the external IT approver granting access. Not available to the AI.">
-                <Badge tone="neutral">Simulation</Badge> Approver fulfils {b.rootCauseRef.id}
-              </Button>
-            ) : <span />}
+            <span className="text-[11.5px] text-muted">{b.rootCauseRef?.type === 'erp_request' ? `Waiting on IT. For the demo, switch the persona to IT Support to fulfil ${b.rootCauseRef.id}, then re-check here.` : ''}</span>
             <Button variant="primary" loading={plan.isPending} icon={<Sparkles className="size-4" />} onClick={() => plan.mutate(b)}>Generate resolution plan</Button>
           </div>
         </Panel>

@@ -1,3 +1,5 @@
+import { getPersona } from './persona';
+
 export class ApiError extends Error {
   status: number; code: string;
   constructor(status: number, code: string, message: string) { super(message); this.status = status; this.code = code; }
@@ -6,7 +8,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) } });
+    res = await fetch(`/api${path}`, { ...init, headers: { 'Content-Type': 'application/json', 'X-FlowOS-Persona': getPersona(), ...(init?.headers ?? {}) } });
   } catch {
     throw new ApiError(0, 'NETWORK', 'Cannot reach the FlowOS API. Is the backend running on port 5000?');
   }

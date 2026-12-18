@@ -1,14 +1,15 @@
 /**
  * Authorize -> Execute -> Verify -> Report -> Monitor.
  */
-import { ExecutionPlan, IdempotencyRecord, Blocker } from '../models.js';
+import { ExecutionPlan, IdempotencyRecord, Blocker, AuditEvent } from '../models.js';
 import { callMcpTool } from '../mcp/client.js';
 import { generateReport, newAiMeta } from '../ai/gemini.js';
 import { sanitize } from '../config.js';
 import { analyze } from './analysis.js';
 import { logEvent, transition } from './events.js';
 import { retrieveContextViaMcp, syncBlockers } from './orchestrator.js';
-import { AppError } from '../adapters/common.js';
+import { AppError, newId } from '../adapters/common.js';
+import { adapters } from '../adapters/index.js';
 
 export async function authorizePlan(executionId: string, userId: string, decisions: { actionId: string; decision: 'APPROVED' | 'REJECTED' }[]) {
   const plan = await ExecutionPlan.findOne({ id: executionId }).lean();
@@ -215,15 +216,67 @@ export async function executeInBackground(executionId: string, userId: string) {
 }
 
 /** Monitoring pass: re-check blockers and close executions whose dependencies are now satisfied. */
+const VERIFY_TOOL_FOR: Record<string, { tool: string; arg: string }> = {
+  erp_request: { tool: 'get_request_status', arg: 'requestId' }, support_ticket: { tool: 'get_ticket_status', arg: 'ticketId' },
+};
+
+/**
+ * Re-check dependencies against live records (via MCP). Deterministic, no AI:
+ *  - blockers whose dependency is now satisfied are resolved, with evidence re-read through an MCP verify tool;
+ *  - tasks in status "blocked" whose dependencies are ALL satisfied move back to "todo" (never to "done");
+ *  - executions waiting on external resolution are closed.
+ */
 export async function monitorBlockers(userId: string) {
+  const before = await Blocker.find({ userId, status: { $ne: 'resolved' } }).lean();
   const ctx = await retrieveContextViaMcp(userId);
   const analysis = analyze(ctx);
   const active = await syncBlockers(userId, analysis);
   const activeKeys = new Set(active.map((b) => b.key));
+
+  // 1. Evidence for every blocker this re-check resolved.
+  const resolvedBlockers: { key: string; rootCauseRef: any; affectedTaskIds: string[]; evidence: string[] }[] = [];
+  for (const b of before.filter((x) => !activeKeys.has(x.key))) {
+    const ref: any = b.rootCauseRef ?? {};
+    const evidence: string[] = [];
+    const v = VERIFY_TOOL_FOR[ref.type];
+    if (v) {
+      const out = await callMcpTool(v.tool, { employeeId: userId, [v.arg]: ref.id });
+      const rec: any = out.data;
+      evidence.push(out.ok
+        ? `${v.tool}(${ref.id}) re-read at ${new Date().toISOString()}: status=${rec?.status}${rec?.fulfilment?.byName ? `, fulfilled by ${rec.fulfilment.byName}` : ''}${rec?.resolution?.byName ? `, resolved by ${rec.resolution.byName}` : ''}`
+        : `${v.tool}(${ref.id}) could not be re-read: ${out.error}`);
+    } else {
+      evidence.push(`${ref.type} ${ref.id} no longer blocks (dependency satisfied on re-check)`);
+    }
+    await Blocker.updateOne({ key: b.key }, { $set: { resolutionEvidence: evidence } });
+    resolvedBlockers.push({ key: b.key, rootCauseRef: ref, affectedTaskIds: b.affectedTaskIds ?? [], evidence });
+  }
+
+  // 2. Unblock tasks whose dependencies are now all satisfied. The task returns to "todo"; completing it stays with the employee.
+  const unblockedTasks: { taskId: string; previousStatus: string; status: string; satisfiedDependencies: string[] }[] = [];
+  for (const dep of ctx.dependencies ?? []) {
+    if (dep.taskStatus !== 'blocked' || !dep.allSatisfied) continue;
+    const refs = (dep.dependencies ?? []).map((d: any) => `${d.refId} (${d.status})`);
+    const key = `unblock:${dep.taskId}:${(dep.dependencies ?? []).map((d: any) => d.refId).join(',')}`;
+    await adapters.tasks.updateStatus(userId, dep.taskId, 'todo', key);
+    await adapters.tasks.addComment(userId, dep.taskId, `Unblocked by FlowOS monitoring: dependencies verified satisfied (${refs.join(', ')}). Status set to To do; the task itself is not completed.`, `${key}:comment`);
+    const after: any = await adapters.tasks.getTask(userId, dep.taskId); // verify by re-reading the record
+    if (after?.status !== 'todo') continue;
+    await AuditEvent.create({ id: newId('AUD'), actorId: 'system:flowos-monitor', actorName: 'FlowOS monitoring', persona: 'system', action: 'task.unblocked', targetType: 'task', targetId: dep.taskId, subjectUserId: userId, before: { status: 'blocked' }, after: { status: 'todo' }, note: `Dependencies satisfied: ${refs.join(', ')}`, at: new Date() });
+    unblockedTasks.push({ taskId: dep.taskId, previousStatus: 'blocked', status: after.status, satisfiedDependencies: refs });
+  }
+
+  // 3. Close executions that were waiting on these dependencies.
   const waiting = await ExecutionPlan.find({ userId, status: 'AWAITING_EXTERNAL_RESOLUTION' }).lean();
   const closed: string[] = [];
   for (const p of waiting) {
     if ((p.unresolvedDependencies ?? []).every((u: any) => !activeKeys.has(u.key))) {
+      for (const r of resolvedBlockers.filter((r) => (p.unresolvedDependencies ?? []).some((u: any) => u.key === r.key))) {
+        await logEvent(p.id, { stage: 'verify', eventType: 'dependency_verified', status: 'success', message: `Verified ${r.rootCauseRef.id} via MCP: ${r.evidence.join('; ')}` });
+      }
+      for (const t of unblockedTasks.filter((t) => (p.unresolvedDependencies ?? []).some((u: any) => (u.key as string).startsWith(`dep:${t.taskId}:`)))) {
+        await logEvent(p.id, { stage: 'monitor', eventType: 'task_unblocked', status: 'success', message: `${t.taskId} moved from blocked to To do (not completed): ${t.satisfiedDependencies.join(', ')}` });
+      }
       // Dependency resolution must not hide failed actions: such executions close as PARTIALLY_COMPLETED.
       const hadFailures = p.actions.some((a: any) => a.executionStatus === 'FAILED' || a.verificationStatus === 'FAILED');
       const to = hadFailures ? 'PARTIALLY_COMPLETED' : 'VERIFIED';
@@ -232,7 +285,7 @@ export async function monitorBlockers(userId: string) {
       closed.push(p.id);
     }
   }
-  return { analysis, activeBlockers: active, closedExecutions: closed };
+  return { analysis, activeBlockers: active, resolvedBlockers, unblockedTasks, closedExecutions: closed };
 }
 
 function summarizeResult(r: any) {

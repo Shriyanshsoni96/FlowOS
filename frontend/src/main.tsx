@@ -11,6 +11,26 @@ import { MyWork } from './pages/MyWork';
 import { Blockers } from './pages/Blockers';
 import { Integrations } from './pages/Integrations';
 import { History } from './pages/History';
+import { ItConsole } from './pages/ItConsole';
+import { usePersona } from './persona';
+
+/** Remount the app shell when the demo persona changes so no component keeps the other persona's state. */
+function App() {
+  const persona = usePersona();
+  return (
+    <Routes key={persona}>
+      <Route element={<Layout />}>
+        <Route index element={<Overview />} />
+        <Route path="workspace" element={<Workspace />} />
+        <Route path="work" element={<MyWork />} />
+        <Route path="blockers" element={<Blockers />} />
+        <Route path="integrations" element={<Integrations />} />
+        <Route path="history" element={<History />} />
+        <Route path="it" element={<ItConsole />} />
+      </Route>
+    </Routes>
+  );
+}
 
 const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 5000, refetchOnWindowFocus: false } } });
 
@@ -19,16 +39,7 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
         <BrowserRouter>
-          <Routes>
-            <Route element={<Layout />}>
-              <Route index element={<Overview />} />
-              <Route path="workspace" element={<Workspace />} />
-              <Route path="work" element={<MyWork />} />
-              <Route path="blockers" element={<Blockers />} />
-              <Route path="integrations" element={<Integrations />} />
-              <Route path="history" element={<History />} />
-            </Route>
-          </Routes>
+          <App />
         </BrowserRouter>
       </ToastProvider>
     </QueryClientProvider>

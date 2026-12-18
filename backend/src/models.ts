@@ -41,6 +41,7 @@ const ErpRequestSchema = new Schema({
   status: { type: String, enum: ['submitted', 'pending_approval', 'approved', 'fulfilled', 'rejected'] },
   approver: String, approverRole: String, escalationContact: String,
   requestedAt: Date, dueDate: Date, followUps: [FollowUpSchema], escalationLevel: { type: Number, default: 0 },
+  fulfilment: { _id: false, by: String, byName: String, note: String, at: Date },
   updatedAt: Date, demo: { type: Boolean, default: true },
 }, opts);
 
@@ -61,7 +62,7 @@ const SupportTicketSchema = new Schema({
   status: { type: String, enum: ['open', 'in_progress', 'resolved', 'closed'] },
   category: String, relatedRequestId: String, assignedGroup: String,
   createdAt: Date, updatedAt: Date, followUps: [CommentSchema], idempotencyKey: String,
-  createdBy: String, demo: { type: Boolean, default: true },
+  createdBy: String, resolution: { _id: false, by: String, byName: String, note: String, at: Date }, demo: { type: Boolean, default: true },
 }, opts);
 
 const BlockerSchema = new Schema({
@@ -70,7 +71,7 @@ const BlockerSchema = new Schema({
   rootCause: String, rootCauseRef: { type: { type: String }, id: String },
   source: String, severity: { type: String, enum: ['critical', 'high', 'medium', 'low'] },
   status: { type: String, enum: ['active', 'mitigation_in_progress', 'resolved'] },
-  detectedAt: Date, updatedAt: Date, resolvedAt: Date,
+  detectedAt: Date, updatedAt: Date, resolvedAt: Date, resolutionEvidence: [String],
   evidence: [String], recommendedActions: [String],
   mitigations: [{ _id: false, executionId: String, actionId: String, toolName: String, summary: String, at: Date }],
   demo: { type: Boolean, default: true },
@@ -130,6 +131,15 @@ const IntegrationStateSchema = new Schema({
   demo: { type: Boolean, default: true },
 }, opts);
 
+/** Audit trail for human actions taken outside the AI workflow (e.g. IT Support fulfilling access). */
+const AuditEventSchema = new Schema({
+  id: { type: String, required: true, unique: true },
+  actorId: { type: String, index: true }, actorName: String, persona: String,
+  action: String, targetType: String, targetId: { type: String, index: true },
+  subjectUserId: { type: String, index: true }, before: Schema.Types.Mixed, after: Schema.Types.Mixed, note: String,
+  at: Date, demo: { type: Boolean, default: true },
+}, opts);
+
 const BriefingSchema = new Schema({
   userId: { type: String, index: true }, content: Schema.Types.Mixed, model: String, generatedAt: Date,
   demo: { type: Boolean, default: true },
@@ -147,5 +157,6 @@ export const Notification = mongoose.model('Notification', NotificationSchema, '
 export const IdempotencyRecord = mongoose.model('IdempotencyRecord', IdempotencySchema, 'idempotency_records');
 export const IntegrationState = mongoose.model('IntegrationState', IntegrationStateSchema, 'integration_states');
 export const Briefing = mongoose.model('Briefing', BriefingSchema, 'briefings');
+export const AuditEvent = mongoose.model('AuditEvent', AuditEventSchema, 'audit_events');
 
-export const ALL_MODELS = [Employee, Task, ErpRequest, LmsCourse, SupportTicket, Blocker, ExecutionPlan, ExecutionLog, Notification, IdempotencyRecord, IntegrationState, Briefing];
+export const ALL_MODELS = [Employee, Task, ErpRequest, LmsCourse, SupportTicket, Blocker, ExecutionPlan, ExecutionLog, Notification, IdempotencyRecord, IntegrationState, Briefing, AuditEvent];
