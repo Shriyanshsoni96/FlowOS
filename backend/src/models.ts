@@ -91,7 +91,7 @@ const ExecutionPlanSchema = new Schema({
   id: { type: String, required: true, unique: true },
   userId: { type: String, index: true }, instruction: String,
   status: { type: String },
-  intent: String, aiSummary: String, aiModel: String, aiFallbacks: [Schema.Types.Mixed],
+  intent: String, aiSummary: String, aiModel: String, aiFallbacks: [Schema.Types.Mixed], aiRetries: [Schema.Types.Mixed],
   analysis: Schema.Types.Mixed, retrieval: Schema.Types.Mixed,
   actions: [ActionSchema], rejectedProposals: [Schema.Types.Mixed],
   statusHistory: [{ _id: false, from: String, to: String, at: Date, reason: String }],

@@ -66,15 +66,22 @@ export async function syncBlockers(userId: string, analysis: Analysis) {
   return Blocker.find({ userId, status: { $ne: 'resolved' } }).lean();
 }
 
-async function logFallbacks(executionId: string, meta: AiMeta, from: number) {
-  for (const f of meta.fallbacks.slice(from)) {
-    await logEvent(executionId, { stage: f.stage === 'retrieval' ? 'discover' : f.stage === 'report' ? 'report' : 'plan', eventType: 'ai_model_fallback', status: 'warning', message: `${f.from} did not respond in time (${f.reason.slice(0, 90)}); retried ${f.stage} with fallback model ${f.to}` });
+/** Write AI retries/fallbacks since the last call to the audit timeline (so the UI never hides provider trouble). */
+async function logFallbacks(executionId: string, meta: AiMeta, cursor: { f: number; r: number }) {
+  const stageOf = (s: string) => (s === 'retrieval' ? 'discover' : s === 'report' ? 'report' : 'plan') as any;
+  for (const r of meta.retries.slice(cursor.r)) {
+    await logEvent(executionId, { stage: stageOf(r.stage), eventType: 'ai_retry', status: 'warning', message: `${r.model} is overloaded (503); retry ${r.attempt} of ${r.stage} after ${r.delayMs / 1000}s` });
   }
+  for (const f of meta.fallbacks.slice(cursor.f)) {
+    await logEvent(executionId, { stage: stageOf(f.stage), eventType: 'ai_model_fallback', status: 'warning', message: `${f.from} unavailable (${f.reason.slice(0, 90)}); retried ${f.stage} with fallback model ${f.to}` });
+  }
+  cursor.r = meta.retries.length; cursor.f = meta.fallbacks.length;
 }
 export const describeModels = (meta: AiMeta) => [...new Set(meta.models)].join(' + ') || env.GEMINI_MODEL;
 
 export async function runPlanning(executionId: string, userId: string, instruction: string) {
   const meta = newAiMeta();
+  const cursor = { f: 0, r: 0 };
   try {
     // DISCOVER — genuine MCP discovery, then Gemini chooses read tools via function calling.
     const tools = await listMcpTools();
@@ -95,7 +102,7 @@ export async function runPlanning(executionId: string, userId: string, instructi
     };
     await logEvent(executionId, { stage: 'discover', eventType: 'ai_retrieval_started', status: 'running', message: `Gemini (${env.GEMINI_MODEL}) is selecting enterprise data to retrieve` });
     const retrieval = await retrieveWithFunctionCalling(instruction, toDeclarations(tools), exec, 3, (called) => READ_TOOLS.every((t) => called.has(t)), meta);
-    await logFallbacks(executionId, meta, 0);
+    await logFallbacks(executionId, meta, cursor);
     for (const name of READ_TOOLS) {
       const field = TOOL_TO_FIELD[name];
       if (bundle[field] !== undefined) continue;
@@ -127,7 +134,7 @@ export async function runPlanning(executionId: string, userId: string, instructi
     const catalog = writeTools.map((t) => JSON.stringify({ name: t.name, description: t.description, args: (t.inputSchema as any)?.properties?.args })).join('\n');
     await logEvent(executionId, { stage: 'plan', eventType: 'plan_generating', status: 'running', message: 'Gemini is generating a structured execution plan' });
     const aiPlan = await generatePlan(instruction, JSON.stringify(ctx), JSON.stringify({ blockers: analysis.blockers, risks: analysis.risks, priorities: analysis.priorities.slice(0, 8), erpEligibility: ctx.erpRequests.map((r) => ({ id: r.id, status: r.status, overdue: r.overdue, eligibleForFollowUp: r.eligibleForFollowUp, eligibleForEscalation: r.eligibleForEscalation })) }), catalog, writeTools.map((t) => t.name), meta);
-    await logFallbacks(executionId, meta, meta.fallbacks.filter((f) => f.stage === 'retrieval').length);
+    await logFallbacks(executionId, meta, cursor);
     const { accepted, rejected } = validatePlan(aiPlan.actions ?? [], ctx, tools.map((t) => t.name));
     // Flag actions that an earlier execution already performed (duplicate prevention preview).
     const prior = await IdempotencyRecord.find({ key: { $in: accepted.map((a) => a.idempotencyKey) }, status: 'succeeded' }).lean();
@@ -139,7 +146,7 @@ export async function runPlanning(executionId: string, userId: string, instructi
     const update = {
       intent: aiPlan.intent, aiSummary: aiPlan.situationSummary, analysis: { ...analysis, notAutomatable: aiPlan.notAutomatable ?? [] },
       retrieval: { toolCalls: toolLog, aiIntent: retrieval.intent }, actions, rejectedProposals: rejected,
-      aiModel: describeModels(meta), aiFallbacks: meta.fallbacks,
+      aiModel: describeModels(meta), aiFallbacks: meta.fallbacks, aiRetries: meta.retries,
     };
     if (actions.length) {
       await transition(executionId, 'DRAFT', 'AWAITING_AUTHORIZATION', 'Validated plan requires employee authorization', update);
@@ -150,7 +157,7 @@ export async function runPlanning(executionId: string, userId: string, instructi
     }
   } catch (e) {
     const msg = sanitize(e);
-    await logFallbacks(executionId, meta, 0).catch(() => {});
+    await logFallbacks(executionId, meta, cursor).catch(() => {});
     await logEvent(executionId, { stage: 'plan', eventType: 'planning_failed', status: 'error', message: `Planning failed: ${msg}`, error: msg }).catch(() => {});
     await transition(executionId, 'DRAFT', 'FAILED', 'Planning failed', { error: msg, completedAt: new Date(), aiFallbacks: meta.fallbacks }).catch(() => {});
   }

@@ -46,7 +46,7 @@ async function runOnce(n: number, reset: boolean) {
   const { id } = await j('/ai/command', { method: 'POST', body: JSON.stringify({ instruction: INSTRUCTION }) });
   const planned = await waitFor(id, (s) => s !== 'DRAFT');
   const planMs = Date.now() - t0;
-  const result: any = { run: n, label, reset, id, planStatus: planned.status, planMs, models: planned.aiModel, fallbacks: planned.aiFallbacks?.length ?? 0 };
+  const result: any = { run: n, label, reset, id, planStatus: planned.status, planMs, models: planned.aiModel, fallbacks: planned.aiFallbacks?.length ?? 0, retries: planned.aiRetries?.length ?? 0 };
   if (planned.status !== 'AWAITING_AUTHORIZATION') {
     return { ...result, error: planned.error ?? 'no actions', totalMs: Date.now() - t0, pass: false };
   }
@@ -96,9 +96,12 @@ for (let i = 1; i <= runs; i++) {
   console.log(JSON.stringify(r));
 }
 if (duplicateRun) {
-  const r = await runOnce(runs + 1, false);
-  results.push(r);
-  console.log(JSON.stringify(r));
+  // A duplicate run is only meaningful directly after a successful run (same data, no reset).
+  if (results[results.length - 1]?.pass) {
+    const r = await runOnce(runs + 1, false);
+    results.push(r);
+    console.log(JSON.stringify(r));
+  } else console.log(JSON.stringify({ run: runs + 1, label, skipped: 'duplicate run requires the previous run to pass' }));
 }
 const file = path.resolve(process.cwd(), '..', 'docs', 'benchmark-results.json');
 const existing = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf-8')) : [];

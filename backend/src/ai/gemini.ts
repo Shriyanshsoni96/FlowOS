@@ -4,8 +4,8 @@ import { env, sanitize } from '../config.js';
 export const aiHealth = { configured: Boolean(env.GEMINI_API_KEY), model: env.GEMINI_MODEL, fallbackModel: env.GEMINI_FALLBACK_MODEL || null, lastModelUsed: null as string | null, fallbackCount: 0, lastSuccessAt: null as string | null, lastError: null as string | null, lastLatencyMs: null as number | null };
 
 /** Records which model actually answered each stage, so the UI/audit never misattributes output. */
-export interface AiMeta { models: string[]; fallbacks: { stage: string; from: string; to: string; reason: string }[] }
-export const newAiMeta = (): AiMeta => ({ models: [], fallbacks: [] });
+export interface AiMeta { models: string[]; fallbacks: { stage: string; from: string; to: string; reason: string }[]; retries: { stage: string; model: string; attempt: number; delayMs: number; reason: string }[] }
+export const newAiMeta = (): AiMeta => ({ models: [], fallbacks: [], retries: [] });
 
 let ai: GoogleGenAI | null = null;
 function client() {
@@ -28,27 +28,40 @@ function classify(e: unknown): AiError {
   return new AiError(`Gemini error: ${msg}`, 'PROVIDER');
 }
 
+const RETRY_DELAYS_MS = [2000, 6000];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 async function call<T>(stage: string, fn: (c: GoogleGenAI, model: string, timeout: number) => Promise<T>, meta?: AiMeta): Promise<T> {
   const hasFallback = !!env.GEMINI_FALLBACK_MODEL && env.GEMINI_FALLBACK_MODEL !== env.GEMINI_MODEL;
-  // Once the primary timed out within this execution, stay on the fallback (sticky) instead of waiting again.
+  // Once the primary failed within this execution, stay on the fallback (sticky) instead of waiting again.
   const candidates = hasFallback && meta?.fallbacks.length ? [env.GEMINI_FALLBACK_MODEL] : [env.GEMINI_MODEL, ...(hasFallback ? [env.GEMINI_FALLBACK_MODEL] : [])];
   let lastErr: AiError | null = null;
   for (let i = 0; i < candidates.length; i++) {
     const model = candidates[i];
-    const start = Date.now();
-    try {
-      const out = await fn(client(), model, env.GEMINI_TIMEOUT_MS);
-      aiHealth.lastSuccessAt = new Date().toISOString(); aiHealth.lastError = null; aiHealth.lastLatencyMs = Date.now() - start; aiHealth.lastModelUsed = model;
-      meta?.models.push(model);
-      return out;
-    } catch (e) {
-      lastErr = classify(e);
-      // Fall back only for latency/availability problems; auth, quota and invalid output are reported as-is.
-      const transient = lastErr.kind === 'TIMEOUT' || /50[34]|UNAVAILABLE|DEADLINE_EXCEEDED|overloaded/i.test(lastErr.message);
-      if (!transient || i === candidates.length - 1) break;
-      aiHealth.fallbackCount++;
-      meta?.fallbacks.push({ stage, from: model, to: candidates[i + 1], reason: lastErr.message.slice(0, 200) });
+    for (let attempt = 0; ; attempt++) {
+      const start = Date.now();
+      try {
+        const out = await fn(client(), model, env.GEMINI_TIMEOUT_MS);
+        aiHealth.lastSuccessAt = new Date().toISOString(); aiHealth.lastError = null; aiHealth.lastLatencyMs = Date.now() - start; aiHealth.lastModelUsed = model;
+        meta?.models.push(model);
+        return out;
+      } catch (e) {
+        lastErr = classify(e);
+        // 503 "high demand" is a transient capacity signal: short backoff retry on the same model (model calls are read-only).
+        const overloaded = /503|UNAVAILABLE|overloaded|high demand/i.test(lastErr.message);
+        if (overloaded && attempt < RETRY_DELAYS_MS.length) {
+          meta?.retries.push({ stage, model, attempt: attempt + 1, delayMs: RETRY_DELAYS_MS[attempt], reason: lastErr.message.slice(0, 160) });
+          await sleep(RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+        break;
+      }
     }
+    // Fall back only for latency/availability problems; auth, quota and invalid output are reported as-is.
+    const transient = lastErr!.kind === 'TIMEOUT' || /50[34]|UNAVAILABLE|DEADLINE_EXCEEDED|overloaded|high demand/i.test(lastErr!.message);
+    if (!transient || i === candidates.length - 1) break;
+    aiHealth.fallbackCount++;
+    meta?.fallbacks.push({ stage, from: model, to: candidates[i + 1], reason: lastErr!.message.slice(0, 200) });
   }
   aiHealth.lastError = lastErr!.message;
   throw lastErr!;

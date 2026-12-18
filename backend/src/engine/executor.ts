@@ -181,6 +181,9 @@ export async function runExecution(executionId: string, userId: string) {
     const inherited: any[] = (plan as any).aiFallbacks ?? [];
     meta.fallbacks.push(...inherited); // primary already timed out in this execution: stay on the fallback model
     const content = await generateReport(facts, meta);
+    for (const r of meta.retries) {
+      await logEvent(executionId, { stage: 'report', eventType: 'ai_retry', status: 'warning', message: `${r.model} is overloaded (503); report retry ${r.attempt} after ${r.delayMs / 1000}s` });
+    }
     for (const f of meta.fallbacks.slice(inherited.length)) {
       await logEvent(executionId, { stage: 'report', eventType: 'ai_model_fallback', status: 'warning', message: `${f.from} did not respond in time; report written by fallback model ${f.to}` });
     }
