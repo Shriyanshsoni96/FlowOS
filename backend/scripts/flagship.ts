@@ -1,0 +1,30 @@
+/** Drives the flagship workflow through the real REST API. Usage: tsx scripts/flagship.ts [approve-all|reject-all|reject-escalation] */
+const BASE = process.env.API ?? 'http://localhost:5000/api';
+const mode = process.argv[2] ?? 'approve-all';
+const j = async (p: string, init?: RequestInit) => { const r = await fetch(BASE + p, { ...init, headers: { 'Content-Type': 'application/json' } }); const b = await r.json(); if (!r.ok) throw new Error(`${r.status} ${JSON.stringify(b)}`); return b; };
+const wait = async (id: string, done: (s: string) => boolean, max = 420) => { for (let i = 0; i < max; i++) { const e = await j(`/executions/${id}`); if (done(e.status)) return e; await new Promise((r) => setTimeout(r, 1000)); } throw new Error('timeout'); };
+const t0 = Date.now();
+const { id } = await j('/ai/command', { method: 'POST', body: JSON.stringify({ instruction: 'Analyze my workload, identify operational blockers and resolve everything that can be automated.' }) });
+console.log('execution', id);
+const plan = await wait(id, (s) => s !== 'DRAFT');
+console.log(`planning -> ${plan.status} in ${Math.round((Date.now() - t0) / 1000)}s`, plan.error ?? '');
+console.log('intent:', plan.intent);
+for (const a of plan.actions) console.log(`  ${a.actionId} ${a.toolName} ${JSON.stringify(a.arguments)} prev=${a.previouslyExecutedIn}`);
+for (const r of plan.rejectedProposals ?? []) console.log(`  REJECTED ${r.toolName}: ${r.reasons.join('; ')}`);
+console.log('notAutomatable:', JSON.stringify(plan.analysis?.notAutomatable));
+if (plan.status !== 'AWAITING_AUTHORIZATION') process.exit(0);
+const decisions = plan.actions.map((a: any) => ({ actionId: a.actionId, decision: mode === 'reject-all' || (mode === 'reject-escalation' && a.toolName === 'escalate_request') ? 'REJECTED' : 'APPROVED' }));
+const auth = await j(`/plans/${id}/authorize`, { method: 'POST', body: JSON.stringify({ decisions }) });
+console.log('authorize ->', auth.status);
+if (auth.status !== 'AUTHORIZED') process.exit(0);
+await j(`/plans/${id}/execute`, { method: 'POST' });
+try { await j(`/plans/${id}/execute`, { method: 'POST' }); console.log('!! second execute accepted'); } catch (e: any) { console.log('second execute refused:', e.message.slice(0, 120)); }
+const fin = await wait(id, (s) => !['EXECUTING'].includes(s) && !!s);
+await new Promise((r) => setTimeout(r, 500));
+const done = await wait(id, (s) => ['VERIFIED', 'AWAITING_EXTERNAL_RESOLUTION', 'FAILED', 'PARTIALLY_COMPLETED'].includes(s) || (s === 'COMPLETED' && false), 120).catch(() => fin);
+console.log('final ->', done.status, `total ${Math.round((Date.now() - t0) / 1000)}s`);
+for (const a of done.actions) console.log(`  ${a.actionId} ${a.toolName} auth=${a.authorizationStatus} exec=${a.executionStatus} verify=${a.verificationStatus} ${a.error ?? ''} ${JSON.stringify(a.result?.ticket?.id ?? '')}`);
+console.log('unresolved:', JSON.stringify(done.unresolvedDependencies));
+console.log('report:', done.report?.generatedBy, '|', done.report?.headline);
+const ev = await j(`/executions/${id}/events`);
+for (const e of ev) console.log(`  [${e.stage}] ${e.status} ${e.message.slice(0, 150)}`);
